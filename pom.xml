@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>co.tensorai</groupId>
+  <artifactId>tensorai-java</artifactId>
+  <version>0.1.0</version>
+  <name>TensorAI Java</name>
+  <description>The Java library for the TensorAI API</description>
+  <url>https://tensorai.co</url>
+  <licenses>
+    <license><name>Apache-2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0</url></license>
+  </licenses>
+  <developers>
+    <developer><name>TensorAI</name><url>https://tensorai.co</url></developer>
+  </developers>
+  <scm><url>https://github.com/tensorai-co/tensorai-java</url></scm>
+
+  <properties>
+    <maven.compiler.release>8</maven.compiler.release>
+    <maven.compiler.testRelease>21</maven.compiler.testRelease>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.openai</groupId>
+      <artifactId>openai-java</artifactId>
+      <version>5.10.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.13.4</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.0</version>
+        <configuration><compilerArgs><arg>-Xlint:-options</arg></compilerArgs></configuration>
+      </plugin>
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.3</version>
+        <configuration>
+          <!-- Someone who also uses OpenAI has these set. The test server refuses a request that carries any of them. -->
+          <environmentVariables>
+            <OPENAI_API_KEY>key-theirs</OPENAI_API_KEY>
+            <OPENAI_ADMIN_KEY>admin-theirs</OPENAI_ADMIN_KEY>
+            <OPENAI_ORG_ID>org-theirs</OPENAI_ORG_ID>
+            <OPENAI_PROJECT_ID>project-theirs</OPENAI_PROJECT_ID>
+            <OPENAI_WEBHOOK_SECRET>secret-theirs</OPENAI_WEBHOOK_SECRET>
+            <OPENAI_CUSTOM_HEADERS>X-Secret: header-theirs</OPENAI_CUSTOM_HEADERS>
+            <OPENAI_BASE_URL>http://127.0.0.1:1/theirs</OPENAI_BASE_URL>
+          </environmentVariables>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

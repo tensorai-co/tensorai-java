@@ -1,14 +1,18 @@
 # TensorAI Java
 
-The Java and Kotlin library for the [TensorAI](https://tensorai.co) API: open models, paid by the token.
+The Java library for the [TensorAI](https://tensorai.co) API. It also works with your own server, or an engine on your computer.
 
-> **Coming soon.** The TensorAI API isn't open yet and this library isn't released, so the steps below don't work yet.
+> **Coming soon.** The TensorAI API isn't open yet, and this library isn't on Maven Central yet. Until then, you can use a copy of this repo with any other server.
 
-```bash
-implementation("co.tensorai:tensorai-java:0.1.0")  # Gradle
+```xml
+<dependency>
+  <groupId>co.tensorai</groupId>
+  <artifactId>tensorai-java</artifactId>
+  <version>0.1.0</version>
+</dependency>
 ```
 
-Set your key, which the library finds by itself:
+Get a key from your TensorAI dashboard, then set it:
 
 ```bash
 export TENSORAI_API_KEY="your-key"
@@ -17,28 +21,31 @@ export TENSORAI_API_KEY="your-key"
 ## Ask a question
 
 ```java
-import co.tensorai.TensorAI;
-import com.openai.models.responses.Response;
-import com.openai.models.responses.ResponseCreateParams;
+import co.tensorai.*;
 
-TensorAI client = new TensorAI();
+TensorAI client = TensorAI.create();
 
-Response response = client.responses()
-        .create(ResponseCreateParams.builder().model("qwen3.5-9b").input("Write a haiku about the sea.").build());
-System.out.println(TensorAI.outputText(response));
+Response response = client.responses().create(new ResponseRequest("qwen3.5-9b", "Write a haiku about the sea."));
+System.out.println(response.outputText());
 ```
-
-Requests and answers use the types from openai-java, as above. It runs on Java 8 or newer.
 
 ## Stream the answer
 
 ```java
-try (StreamResponse<ResponseStreamEvent> events = client.responses().createStreaming(params)) {
-    events.stream().forEach(event -> event.outputTextDelta().flatMap(part -> part.delta()).ifPresent(System.out::print));
+try (var events = client.responses().stream(new ResponseRequest("qwen3.5-9b", "Tell me a story."))) {
+  events.forEach(event -> System.out.print(event.outputText()));
 }
 ```
 
-Change the defaults like this: `new TensorAI(options -> options.maxRetries(5))`.
+## Use any server
+
+The API follows the OpenAI API specification, and so do engines such as [vLLM](https://docs.vllm.ai) and [llama.cpp](https://github.com/ggml-org/llama.cpp). Give the client an address, with any domain and port:
+
+```java
+TensorAI client = TensorAI.builder().baseUrl("http://localhost:8000/v1").build();
+```
+
+Or set `TENSORAI_BASE_URL`. A local engine needs no key. If you've set one, it's sent to that address, so only use servers you trust.
 
 ## What works
 
@@ -46,31 +53,37 @@ Change the defaults like this: `new TensorAI(options -> options.maxRetries(5))`.
 - **Chat completions**, with streaming, thinking, function calling and JSON
 - **The model list**
 
-The client only has these, so you can't call something the API doesn't support.
+Failed requests give a `TensorAIException`, with a `status()` and a `code()`. An answer that breaks the specification is an error too, so you never get half of one. You can also change `timeout`, `maxRetries` and `header`, and send options that only your server has with `set`. The [docs](https://tensorai.co/docs) cover the rest.
 
-The [docs](https://tensorai.co/docs) cover each of these.
-
-## Settings
-
-| Variable | What it does |
-|---|---|
-| `TENSORAI_API_KEY` | Your key |
-| `TENSORAI_BASE_URL` | Another address, for testing |
-
-If you use OpenAI too, your key and settings in `OPENAI_` variables aren't used, and are never sent to TensorAI.
-
-## About the OpenAI format
-
-This is TensorAI's own library. It isn't a fork of OpenAI's, and OpenAI doesn't make or endorse it. The TensorAI API uses the OpenAI format, which many companies share, and this library sends its requests with the open-source [openai-java](https://github.com/openai/openai-java) library.
+It needs Java 11 or newer. It uses no other packages. It's TensorAI's own library, not a fork of OpenAI's, and it never reads your `OPENAI_` settings.
 
 ## Test
 
-The tests talk to [tensorai-test-server](https://github.com/tensorai-co/tensorai-test-server), so they don't use a real key. Start it with `go run .` in its folder, then:
+```bash
+mvn test
+```
+
+To test against a real model, start one with vLLM. This needs Linux and an NVIDIA GPU:
 
 ```bash
-mvn verify
+pip install vllm
+vllm serve Qwen/Qwen3.5-2B --max-model-len 8192 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser qwen3_xml
 ```
+
+On other computers, use llama.cpp:
+
+```bash
+llama-server -hf unsloth/Qwen3.5-2B-GGUF --port 8000 --jinja --ctx-size 32768 --reasoning-budget 400
+```
+
+Then, in another terminal:
+
+```bash
+TENSORAI_BASE_URL=http://localhost:8000/v1 mvn test -Dtest=EndToEndTest
+```
+
+The tests need Java 21.
 
 ## License
 
-Apache 2.0
+MIT

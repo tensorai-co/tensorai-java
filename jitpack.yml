@@ -1,0 +1,3 @@
+# The tests need Java 21. The library itself works with Java 11.
+jdk:
+  - openjdk21

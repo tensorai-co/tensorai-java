@@ -2,14 +2,28 @@
 
 The Java library for the [TensorAI](https://tensorai.co) API. It also works with your own server, or an engine on your computer.
 
-> **Coming soon.** The TensorAI API isn't open yet, and this library isn't on Maven Central yet. Until then, you can use a copy of this repo with any other server.
+It isn't on Maven Central yet, so get it from GitHub through [JitPack](https://jitpack.io). With Maven:
 
 ```xml
+<repositories>
+  <repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+  </repository>
+</repositories>
+
 <dependency>
-  <groupId>co.tensorai</groupId>
+  <groupId>com.github.tensorai-co</groupId>
   <artifactId>tensorai-java</artifactId>
-  <version>0.1.0</version>
+  <version>main-SNAPSHOT</version>
 </dependency>
+```
+
+With Gradle:
+
+```groovy
+repositories { maven { url "https://jitpack.io" } }
+dependencies { implementation "com.github.tensorai-co:tensorai-java:main-SNAPSHOT" }
 ```
 
 Get a key from your TensorAI dashboard, then set it:

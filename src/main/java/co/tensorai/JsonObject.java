@@ -36,6 +36,13 @@ public abstract class JsonObject {
     return value instanceof Number ? ((Number) value).longValue() : 0;
   }
 
+  /** The texts in a field. */
+  final List<String> texts(String name) {
+    Object value = json.get(name);
+    if (!(value instanceof List)) return List.of();
+    return ((List<?>) value).stream().map(String::valueOf).collect(Collectors.toList());
+  }
+
   /** The object in a field, or null. */
   final <T> T object(String name, Function<Map<String, Object>, T> wrap) {
     Object value = json.get(name);

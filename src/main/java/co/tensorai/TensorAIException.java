@@ -58,7 +58,7 @@ public class TensorAIException extends RuntimeException {
   }
 
   static TensorAIException invalid(String problem) {
-    return new TensorAIException("The answer doesn't follow the OpenAI API specification: " + problem + ".", "invalid_response");
+    return new TensorAIException("The answer doesn't follow the API specification: " + problem + ".", "invalid_response");
   }
 
   private static String text(Object value) {

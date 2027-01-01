@@ -1,5 +1,6 @@
 package co.tensorai;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -130,7 +131,7 @@ class TensorAITest {
     }
   }
 
-  /** vLLM and llama.cpp leave these details out. */
+  /** Some servers leave these details out. */
   @Test
   void readsLocalEngines() {
     String end = response(MESSAGE.replace("\"logprobs\":[]", "\"logprobs\":null")).replace("\"output_tokens_details\":{\"reasoning_tokens\":3},", "");
@@ -170,14 +171,84 @@ class TensorAITest {
     String head = "{\"id\":\"chat_1\",\"object\":\"x\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,";
     String call = "{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}";
     String chunk = "data: " + head + "\"delta\":{\"content\":\"%s\"},\"finish_reason\":null}]}\n\n";
-    reply(head + "\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[" + call + "]},\"finish_reason\":\"tool_calls\"}]}", String.format(chunk, "Hello") + String.format(chunk, " 🌊") + "data: [DONE]\n\n");
+    reply(head + "\"message\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"Hmm\",\"tool_calls\":[" + call + "]},\"finish_reason\":\"tool_calls\"}]}", String.format(chunk, "Hello") + String.format(chunk, " 🌊") + "data: [DONE]\n\n");
     ChatCompletion answer = client().chat().completions().create(new ChatRequest("m", "Hello"));
     assertEquals("f", answer.choices().get(0).message().toolCalls().get(0).name());
     assertEquals("", answer.text());
+    assertEquals("Hmm", answer.choices().get(0).message().reasoningContent());
     assertEquals("POST /v1/chat/completions", sent.get(0).line());
     ChatRequest next = new ChatRequest("m", List.of(Message.user("Hello"), answer.choices().get(0).message(), Message.tool("call_1", "1")));
     assertEquals("Hello 🌊", client().chat().completions().stream(next).map(ChatCompletion::text).collect(Collectors.joining()));
-    assertEquals(Json.parse("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[" + call + "]}"), ((List<?>) sent.get(1).body().get("messages")).get(1));
+    assertEquals(Json.parse("{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"Hmm\",\"tool_calls\":[" + call + "]}"), ((List<?>) sent.get(1).body().get("messages")).get(1));
+  }
+
+  @Test
+  void showsPictures() {
+    String picture = TensorAI.imageUrl(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'});
+    assertEquals("data:image/png;base64,iVBORw0KGgo=", picture);
+    assertTrue(TensorAI.imageUrl(new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff, 0}).startsWith("data:image/jpeg;"));
+    reply(response(MESSAGE), "{\"id\":\"c\",\"object\":\"x\",\"created\":1,\"model\":\"m\",\"choices\":[]}");
+    client().responses().create(new ResponseRequest("m", List.of(Item.user("What?", picture))));
+    client().chat().completions().create(new ChatRequest("m", List.of(Message.user("What?", picture))));
+    Object parts = List.of(Map.of("type", "input_text", "text", "What?"), Map.of("type", "input_image", "image_url", picture));
+    assertEquals(List.of(Map.of("type", "message", "role", "user", "content", parts)), sent.get(0).body().get("input"));
+    parts = List.of(Map.of("type", "text", "text", "What?"), Map.of("type", "image_url", "image_url", Map.of("url", picture)));
+    assertEquals(List.of(Map.of("role", "user", "content", parts)), sent.get(1).body().get("messages"));
+  }
+
+  /** A model as oLLM describes it. */
+  static String model(String status, int progress, String error) {
+    return "{\"id\":\"qwen3.5:4b@fp8\",\"object\":\"model\",\"created\":1,\"owned_by\":\"Alibaba\",\"status\":\"" + status + "\",\"progress\":" + progress
+        + ",\"error\":" + (error == null ? "null" : "\"" + error + "\"") + ",\"bytes\":200,\"downloaded_bytes\":" + progress * 2
+        + ",\"memory_bytes\":300,\"versions\":[\"bf16\",\"fp8\"],\"architecture\":{\"input_modalities\":[\"text\",\"image\"],\"output_modalities\":[\"text\"]},\"capabilities\":[\"tools\"]}";
+  }
+
+  @Test
+  void managesModels() {
+    String id = "qwen3.5:4b@fp8";
+    String about = "{\"object\":\"server\",\"version\":\"0.9.0\",\"started_at\":1,\"model\":null,\"disk\":{\"free_bytes\":9,\"models_bytes\":8},"
+        + "\"devices\":[{\"id\":\"cuda:0\",\"name\":\"A40\",\"memory_bytes\":48,\"free_memory_bytes\":47}]}";
+    reply("{\"object\":\"list\",\"data\":[" + model("available", 0, null) + "]}", model("downloading", 0, null), model("loading", 100, null), model("downloaded", 100, null),
+        "{\"id\":\"" + id + "\",\"object\":\"model\",\"deleted\":true}", about);
+    TensorAI client = client();
+    Model first = client.models().list(true, "tools").get(0);
+    assertEquals(List.of("text", "image"), first.architecture().inputModalities());
+    assertEquals(List.of("tools"), first.capabilities());
+    assertEquals("downloading", client.models().download(id).status());
+    assertEquals("loading", client.models().load(id).status());
+    assertEquals(200, client.models().unload(id).bytes());
+    client.models().delete(id);
+    Server server = client.server();
+    assertEquals("0.9.0", server.version());
+    assertNull(server.model());
+    assertEquals(47, server.devices().get(0).freeMemoryBytes());
+    assertEquals(8, server.disk().modelsBytes());
+    assertEquals(Map.of("model", id), sent.get(1).body());
+    String path = " /v1/models/qwen3.5%3A4b%40fp8";
+    List<String> want = List.of("GET /v1/models?include_available=true&capability=tools", "POST /v1/models", "POST" + path + "/load", "POST" + path + "/unload", "DELETE" + path, "GET /v1/server");
+    assertEquals(want, sent.stream().map(Sent::line).collect(Collectors.toList()));
+  }
+
+  @Test
+  void watchesModels() {
+    watches(model("downloaded", 100, null), "downloaded 100", null);
+    watches(model("failed", 50, "no space"), "failed 50", "download_failed");
+    watches(model("downloaded", 100, "too large"), "downloaded 100", "load_failed");
+    watches(model("available", 0, null), "available 0", "download_stopped");
+    // Other servers say nothing about the status, so there is nothing to wait for.
+    reply("{\"id\":\"m\",\"object\":\"model\",\"created\":1,\"owned_by\":\"us\"}");
+    assertEquals(1, client().models().watch("m").collect(Collectors.toList()).size());
+  }
+
+  private void watches(String last, String end, String code) {
+    reply(model("queued", 0, null), model("downloading", 50, null), model("downloading", 50, null), last);
+    TensorAI client = client();
+    client.watchEvery = 1;
+    List<String> seen = new ArrayList<>();
+    Executable run = () -> client.models().watch("qwen3.5:4b@fp8").forEach(model -> seen.add(model.status() + " " + model.progress()));
+    if (code == null) assertDoesNotThrow(run);
+    else fails(code, "", run);
+    assertEquals(List.of("queued 0", "downloading 50", end), seen);
   }
 
   @Test
@@ -261,7 +332,7 @@ class TensorAITest {
     fails("invalid_base_url", "http://localhost:8000/v1", () -> TensorAI.builder().baseUrl("localhost:8000").build());
     TensorAI.Builder nothing = TensorAI.builder();
     nothing.environment = name -> null;
-    fails("no_api_key", "TENSORAI_API_KEY", nothing::build);
+    assertEquals("http://localhost:8000/v1", nothing.build().baseUrl());
   }
 
   @Test

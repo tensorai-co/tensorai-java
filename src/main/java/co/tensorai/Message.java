@@ -1,5 +1,6 @@
 package co.tensorai;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,9 +12,16 @@ public final class Message extends JsonObject {
     super(new LinkedHashMap<>(json));
   }
 
-  /** Something the user says. */
-  public static Message user(String text) {
-    return new Message(Map.of("role", "user", "content", text));
+  /**
+   * Something the user says.
+   *
+   * @param images pictures to look at: what {@link TensorAI#imageUrl} returns, or addresses
+   */
+  public static Message user(String text, String... images) {
+    if (images.length == 0) return new Message(Map.of("role", "user", "content", text));
+    List<Object> parts = new ArrayList<>(List.of(Map.of("type", "text", "text", text)));
+    for (String address : images) parts.add(Map.of("type", "image_url", "image_url", Map.of("url", address)));
+    return new Message(Map.of("role", "user", "content", parts));
   }
 
   /** An instruction to the model. */
@@ -34,6 +42,11 @@ public final class Message extends JsonObject {
   /** The text, or null. */
   public String content() {
     return text("content");
+  }
+
+  /** What the model thought, from servers such as oLLM, or null. */
+  public String reasoningContent() {
+    return text("reasoning_content");
   }
 
   /** The calls the model asks for. */

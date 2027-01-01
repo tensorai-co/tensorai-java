@@ -3,9 +3,9 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>co.tensorai</groupId>
   <artifactId>tensorai-java</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>TensorAI Java</name>
-  <description>The Java library for the TensorAI API</description>
+  <description>The Java library for oLLM, TensorAI's server for open models</description>
   <url>https://tensorai.co</url>
   <licenses>
     <license><name>MIT</name><url>https://opensource.org/license/mit</url></license>

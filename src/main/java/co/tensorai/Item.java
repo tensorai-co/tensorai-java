@@ -1,5 +1,6 @@
 package co.tensorai;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,9 +12,13 @@ public final class Item extends JsonObject {
     super(new LinkedHashMap<>(json));
   }
 
-  /** Something the user says. */
-  public static Item user(String text) {
-    return message("user", text);
+  /**
+   * Something the user says.
+   *
+   * @param images pictures to look at: what {@link TensorAI#imageUrl} returns, or addresses
+   */
+  public static Item user(String text, String... images) {
+    return message("user", text, images);
   }
 
   /** An instruction to the model. */
@@ -26,8 +31,10 @@ public final class Item extends JsonObject {
     return new Item(Map.of("type", "function_call_output", "call_id", callId, "output", output));
   }
 
-  private static Item message(String role, String text) {
-    return new Item(Map.of("type", "message", "role", role, "content", List.of(Map.of("type", "input_text", "text", text))));
+  private static Item message(String role, String text, String... images) {
+    List<Object> parts = new ArrayList<>(List.of(Map.of("type", "input_text", "text", text)));
+    for (String address : images) parts.add(Map.of("type", "input_image", "image_url", address));
+    return new Item(Map.of("type", "message", "role", role, "content", parts));
   }
 
   /** What it is. */
@@ -70,7 +77,7 @@ public final class Item extends JsonObject {
     return text("arguments");
   }
 
-  /** A part of a message: output_text, refusal or reasoning_text. */
+  /** A part of a message: output_text, refusal, reasoning_text, input_text or input_image. */
   public static final class Content extends JsonObject {
     Content(Map<String, Object> json) {
       super(json);
@@ -84,6 +91,11 @@ public final class Item extends JsonObject {
     /** The text. */
     public String text() {
       return text("text");
+    }
+
+    /** The address of a picture. */
+    public String imageUrl() {
+      return text("image_url");
     }
 
     /** Why the model won't answer. */

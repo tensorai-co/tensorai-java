@@ -14,9 +14,11 @@ import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.StringJoiner;
@@ -34,21 +36,22 @@ import java.util.stream.StreamSupport;
 /** Calls the API. Use one client for all requests; it can run many at once. */
 public final class TensorAI {
   /** This library's version. */
-  public static final String VERSION = "0.1.0";
+  public static final String VERSION = "0.2.0";
 
-  private static final String BASE_URL = "https://api.tensorai.co/v1";
+  private static final String BASE_URL = "http://localhost:8000/v1";
 
   private final HttpClient http;
   private final String baseUrl;
   private final Map<String, String> headers;
   private final Duration timeout;
   private final int maxRetries;
+  /** How often {@link Models#watch} asks, in milliseconds. The tests change it. */
+  long watchEvery = 1000;
 
   private TensorAI(Builder settings) {
     String key = settings.setting(settings.apiKey, "TENSORAI_API_KEY");
     String address = settings.setting(settings.baseUrl, "TENSORAI_BASE_URL").replaceAll("/+$", "");
     if (address.isEmpty()) address = BASE_URL;
-    if (key.isEmpty() && address.equals(BASE_URL)) throw new TensorAIException("No API key. Set TENSORAI_API_KEY, or use TensorAI.builder().apiKey(…).", "no_api_key");
     if (path(address).isEmpty()) address += "/v1";
     baseUrl = address;
     timeout = settings.timeout;
@@ -94,9 +97,25 @@ public final class TensorAI {
     return new Chat();
   }
 
-  /** What the server can run. */
+  /** Lists and manages the server's models. */
   public Models models() {
     return new Models();
+  }
+
+  /** oLLM's version, GPU and disk. This needs the scope server:read. */
+  public Server server() {
+    return get("GET", "/server", "server", null, Server::new);
+  }
+
+  /** Turns a picture, the bytes of a PNG, JPEG, WebP or GIF file, into an address that has all of it. Use it for pictures of your own. oLLM only takes these, and never fetches one from the internet. */
+  public static String imageUrl(byte[] picture) {
+    String start = new String(picture, 0, Math.min(4, picture.length), StandardCharsets.ISO_8859_1);
+    String type = "application/octet-stream";
+    if (start.equals("\u0089PNG")) type = "image/png";
+    if (start.startsWith("\u00ff\u00d8\u00ff")) type = "image/jpeg";
+    if (start.equals("GIF8")) type = "image/gif";
+    if (start.equals("RIFF")) type = "image/webp";
+    return "data:" + type + ";base64," + Base64.getEncoder().encodeToString(picture);
   }
 
   private static String path(String address) {
@@ -110,13 +129,15 @@ public final class TensorAI {
   }
 
   /** Sends a request, and again if that may help. */
-  private <B> B send(String path, JsonObject request, boolean stream, BodyHandler<B> handler, Function<B, String> read) {
+  private <B> B send(String method, String path, JsonObject request, boolean stream, BodyHandler<B> handler, Function<B, String> read) {
     HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path));
     headers.forEach(builder::header);
     if (request != null) {
       Map<String, Object> body = new LinkedHashMap<>(request.json());
       if (stream) body.put("stream", true);
-      builder.POST(HttpRequest.BodyPublishers.ofString(Json.write(body)));
+      builder.method(method, HttpRequest.BodyPublishers.ofString(Json.write(body)));
+    } else if (!method.equals("GET")) {
+      builder.method(method, HttpRequest.BodyPublishers.noBody());
     }
     for (int attempt = 0; ; attempt++) {
       double wait = Math.min(0.5 * Math.pow(2, attempt), 8) * ThreadLocalRandom.current().nextDouble(0.75, 1.25);
@@ -142,11 +163,15 @@ public final class TensorAI {
       int status = error.status();
       boolean temporary = "connection_failed".equals(error.code()) || status == 408 || status == 429 || status >= 500;
       if (!temporary || attempt >= maxRetries || wait > 60) throw error;
-      try {
-        Thread.sleep((long) (wait * 1000));
-      } catch (InterruptedException e) {
-        throw interrupted(e);
-      }
+      pause((long) (wait * 1000));
+    }
+  }
+
+  private static void pause(long milliseconds) {
+    try {
+      Thread.sleep(milliseconds);
+    } catch (InterruptedException e) {
+      throw interrupted(e);
     }
   }
 
@@ -155,12 +180,12 @@ public final class TensorAI {
     return new TensorAIException("The thread was interrupted.", "interrupted", 0, null, cause);
   }
 
-  private <T> T get(String path, String shape, JsonObject request, Function<Map<String, Object>, T> wrap) {
-    return wrap.apply(decode(send(path, request, false, BodyHandlers.ofString(), text -> text), shape));
+  private <T> T get(String method, String path, String shape, JsonObject request, Function<Map<String, Object>, T> wrap) {
+    return wrap.apply(decode(send(method, path, request, false, BodyHandlers.ofString(), text -> text), shape));
   }
 
   private <T> Stream<T> stream(String path, String shape, JsonObject request, Function<Map<String, Object>, T> wrap, Predicate<T> last) {
-    InputStream body = send(path, request, true, BodyHandlers.ofInputStream(), TensorAI::readAll);
+    InputStream body = send("POST", path, request, true, BodyHandlers.ofInputStream(), TensorAI::readAll);
     Events<T> events = new Events<>(body, shape, wrap, last);
     return StreamSupport.stream(events, false).onClose(events::close);
   }
@@ -265,7 +290,7 @@ public final class TensorAI {
 
     /** Returns the whole answer at once. */
     public Response create(ResponseRequest request) {
-      Response response = get("/responses", "response", request, Response::new);
+      Response response = get("POST", "/responses", "response", request, Response::new);
       TensorAIException failure = response.failure();
       if (failure != null) throw failure;
       return response;
@@ -296,7 +321,7 @@ public final class TensorAI {
 
     /** Returns the whole answer at once. */
     public ChatCompletion create(ChatRequest request) {
-      return get("/chat/completions", "completion", request, ChatCompletion::new);
+      return get("POST", "/chat/completions", "completion", request, ChatCompletion::new);
     }
 
     /** Returns the answer's parts as they come. Close the stream if you stop early. */
@@ -305,18 +330,101 @@ public final class TensorAI {
     }
   }
 
-  /** What the server can run. */
+  /**
+   * Lists and manages the server's models.
+   *
+   * <p>list and get work with any server. The rest is oLLM's own, and needs a key with the scope
+   * models:write, or a server on your own computer that has no keys.
+   */
   public final class Models {
     private Models() {}
 
-    /** Every model. */
+    /** The models that requests can use. */
     public List<Model> list() {
-      return TensorAI.this.get("/models", "models", null, ModelList::new).data();
+      return list(false, null);
+    }
+
+    /**
+     * The models that fit.
+     *
+     * @param includeAvailable also those that aren't downloaded, which needs the scope models:read
+     * @param capability only models that can do this, such as "tools" or "image", or null for all
+     */
+    public List<Model> list(boolean includeAvailable, String capability) {
+      StringJoiner query = new StringJoiner("&", "?", "").setEmptyValue("");
+      if (includeAvailable) query.add("include_available=true");
+      if (capability != null) query.add("capability=" + encode(capability));
+      return TensorAI.this.get("GET", "/models" + query, "models", null, ModelList::new).data();
     }
 
     /** One model. */
     public Model get(String id) {
-      return TensorAI.this.get("/models/" + URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20"), "model", null, Model::new);
+      return one("GET", id, "");
+    }
+
+    /** Starts a download and returns at once. It goes on without you. {@link #watch} shows its progress. */
+    public Model download(String id) {
+      return TensorAI.this.get("POST", "/models", "model", new JsonObject(Map.of("model", id)) {}, Model::new);
+    }
+
+    /** Follows a download or a load until it's done. Gives the model at the start and after each change, and throws an error if it failed or somebody stopped it. */
+    public Stream<Model> watch(String id) {
+      return StreamSupport.stream(new Progress(id), false);
+    }
+
+    /** Starts to put a model on the GPU, in place of the one that's there, and returns at once. */
+    public Model load(String id) {
+      return one("POST", id, "/load");
+    }
+
+    /** Frees the GPU, and returns when that's done. Running answers are finished first. */
+    public Model unload(String id) {
+      return one("POST", id, "/unload");
+    }
+
+    /** Deletes a model, or stops its download. A loaded model has to be unloaded first. */
+    public void delete(String id) {
+      TensorAI.this.get("DELETE", "/models/" + encode(id), "deleted", null, Model::new);
+    }
+
+    private Model one(String method, String id, String action) {
+      return TensorAI.this.get(method, "/models/" + encode(id) + action, "model", null, Model::new);
+    }
+
+    private String encode(String text) {
+      return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+  }
+
+  /** Asks about a model until it's done. */
+  private final class Progress extends Spliterators.AbstractSpliterator<Model> {
+    private final String id;
+    private Model last;
+    private boolean done;
+    private TensorAIException failure;
+
+    Progress(String id) {
+      super(Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL);
+      this.id = id;
+    }
+
+    @Override
+    public boolean tryAdvance(Consumer<? super Model> action) {
+      while (!done) {
+        if (last != null) pause(watchEvery);
+        Model before = last;
+        last = models().get(id);
+        done = !List.of("queued", "downloading", "loading").contains(String.valueOf(last.status()));
+        boolean stopped = done && before != null && "available".equals(last.status());
+        if (stopped) failure = new TensorAIException("The download of " + id + " was stopped.", "download_stopped");
+        else if (done && last.error() != null) failure = new TensorAIException(last.error(), "failed".equals(last.status()) ? "download_failed" : "load_failed");
+        if (before == null || !Objects.equals(before.status(), last.status()) || before.downloadedBytes() != last.downloadedBytes()) {
+          action.accept(last);
+          return true;
+        }
+      }
+      if (failure != null) throw failure;
+      return false;
     }
   }
 
@@ -342,13 +450,13 @@ public final class TensorAI {
 
     private Builder() {}
 
-    /** The default is TENSORAI_API_KEY. */
+    /** The key, which {@code ollm key add} makes. The default is TENSORAI_API_KEY. */
     public Builder apiKey(String key) {
       apiKey = key;
       return this;
     }
 
-    /** Any server that follows the OpenAI API specification, such as http://localhost:8000/v1. Without a path, /v1 is added. The default is TENSORAI_BASE_URL, or else the TensorAI API. */
+    /** The address of your server, such as https://gpu.example.com/v1. Without a path, /v1 is added. The default is TENSORAI_BASE_URL, or else oLLM on this computer. */
     public Builder baseUrl(String address) {
       baseUrl = address;
       return this;
